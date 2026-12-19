@@ -23,8 +23,11 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          task="$(gh api "repos/$REPO/issues?labels=claude-review&state=all&sort=created&direction=desc&per_page=100" \
-            --jq "[.[] | select(.pull_request == null) | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | select(.body // \"\" | contains(\"Reviewed commit: \`$SHA\`\"))][0] | if . == null then \"\" else \"\(.state) \(.state_reason) \(.html_url)\" end")"
+          task="$(gh api "repos/$REPO/issues?labels=claude-review&state=all&sort=created&direction=desc&per_page=100" |
+            jq -r --arg sha "$SHA" '[.[] | select(.pull_request == null)
+                | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))
+                | select((.body // "") | contains("Reviewed commit: `" + $sha + "`"))][0]
+              | if . == null then "" else "\(.state) \(.state_reason) \(.html_url)" end')"
           read -r state reason url <<<"$task"
           if [ "$state" = closed ] && [ "$reason" = completed ]; then
             gh api -X POST "repos/$REPO/statuses/$SHA" -f state=success -f context=claude-review \
