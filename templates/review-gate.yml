@@ -1,6 +1,6 @@
-# Purpose: merge gate - the PR's head commit must carry a passing `claude-review`
-# task completed for its head commit, recorded by the local claude-review step
-# (scripts/ci/claude-review-status.sh), which also sets the `claude-review` status.
+# Purpose: merge gate - passes only when the PR's head commit has a `claude-review`
+# Task issue closed as completed, recorded by the local claude-review step
+# (scripts/ci/claude-review-status.sh). Also sets the `claude-review` status.
 # Source of truth: https://github.com/EKIN-AI/ci-workflows
 name: review-gate
 on:
