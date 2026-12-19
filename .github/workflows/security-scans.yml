@@ -1,0 +1,82 @@
+# Purpose: reusable CI security scans - secrets (gitleaks), SAST (Semgrep),
+# vulnerable dependencies and IaC/Helm/Dockerfile misconfigurations (Trivy).
+# Runs on PRs and pushes; a HIGH/CRITICAL finding fails the job.
+# Free-plan friendly: no GitHub Advanced Security needed; results go to the
+# job summary and an artifact. Dependabot (alerts + dependabot.yml) covers the
+# continuous dependency audit between PRs.
+name: security-scans
+on:
+  workflow_call:
+    inputs:
+      fail_severity:
+        description: Trivy severities that fail the build
+        type: string
+        default: HIGH,CRITICAL
+      semgrep_config:
+        description: Semgrep rulesets (space separated)
+        type: string
+        default: p/default p/secrets p/owasp-top-ten
+      skip_dirs:
+        description: Comma-separated directories Trivy should skip
+        type: string
+        default: node_modules,dist,.nx,vendor
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      # The CLI, not gitleaks-action: the action needs a paid licence for org repos.
+      - name: Scan commits for secrets
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          args=(git --redact --no-banner --report-format sarif --report-path gitleaks.sarif)
+          [ -n "$RANGE" ] && args+=(--log-opts="$RANGE")
+          ./gitleaks "${args[@]}" .
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: gitleaks, path: gitleaks.sarif, if-no-files-found: ignore }
+
+  semgrep:
+    runs-on: ubuntu-latest
+    container: semgrep/semgrep:1.190.0
+    steps:
+      - uses: actions/checkout@v5
+      - name: SAST
+        env:
+          CONFIGS: ${{ inputs.semgrep_config }}
+        run: |
+          args=(scan --metrics off --error --severity ERROR --sarif-output semgrep.sarif --text)
+          for c in $CONFIGS; do args+=(--config "$c"); done
+          semgrep "${args[@]}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: semgrep, path: semgrep.sarif, if-no-files-found: ignore }
+
+  trivy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Pinned by commit: trivy-action tags were hijacked in 2026; bump deliberately.
+      - name: Dependencies and IaC (Helm, Dockerfile, k8s, Terraform)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: ${{ inputs.fail_severity }}
+          ignore-unfixed: true
+          skip-dirs: ${{ inputs.skip_dirs }}
+          format: table
+          exit-code: "1"
+          output: trivy.txt
+      - if: always()
+        run: |
+          { echo '### Trivy'; echo '```'; cat trivy.txt 2>/dev/null || echo 'no report'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

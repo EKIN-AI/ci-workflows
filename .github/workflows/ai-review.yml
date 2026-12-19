@@ -1,0 +1,83 @@
+# Purpose: reusable PR review by Claude - a general code review and a security
+# review (the built-in /security-review command), both posted on the PR.
+# Called from each repo's .github/workflows/ai-review.yml (see templates/).
+# Needs one secret in the calling repo: ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN.
+name: ai-review
+on:
+  workflow_call:
+    inputs:
+      review_focus:
+        description: Extra repo-specific instructions appended to both review prompts
+        type: string
+        default: ""
+      model:
+        description: Optional Claude model id; empty uses the action's default
+        type: string
+        default: ""
+      max_turns:
+        type: number
+        default: 30
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  gate:
+    # Skip drafts, bots and fork PRs (forks get no secrets, and the reviewers are
+    # not hardened against prompt injection from untrusted code).
+    if: >-
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !endsWith(github.actor, '[bot]')
+    runs-on: ubuntu-latest
+    outputs:
+      has_key: ${{ steps.key.outputs.has_key }}
+    steps:
+      - id: key
+        env:
+          A: ${{ secrets.ANTHROPIC_API_KEY }}
+          O: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "$A$O" ]; then echo "has_key=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::AI review skipped: add ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN as a repo secret."; echo "has_key=false" >> "$GITHUB_OUTPUT"; fi
+
+  review:
+    needs: gate
+    if: needs.gate.outputs.has_key == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [code, security]
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          use_sticky_comment: true
+          prompt: |
+            ${{ matrix.kind == 'security' && '/security-review' || '' }}
+            REPO: ${{ github.repository }}  PR: ${{ github.event.pull_request.number }}  BASE: origin/${{ github.base_ref }}
+
+            ${{ matrix.kind == 'security' && 'Review only the changes in this PR for security vulnerabilities (injection, authn/authz, secrets, SSRF, unsafe deserialization, tenant isolation). Report only findings with a real exploit path; skip theoretical issues.' || 'Review only the changes in this PR (gh pr diff) for correctness bugs, broken edge cases, missing tests and violations of the CLAUDE.md rules in the repo. Skip style nits a linter would catch.' }}
+
+            Post each finding as an inline comment on the line it concerns, then one short summary
+            comment headed "Claude ${{ matrix.kind }} review". If nothing is worth reporting, say so in one line.
+
+            ${{ inputs.review_focus }}
+          claude_args: >-
+            --max-turns ${{ inputs.max_turns }}
+            ${{ inputs.model != '' && format('--model {0}', inputs.model) || '' }}
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git log:*),Read,Grep,Glob"

@@ -1,0 +1,26 @@
+# Purpose: wires this repo into the shared AI review and security scans.
+# Source of truth: https://github.com/EKIN-AI/ci-workflows
+name: security
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1" # weekly rescan for newly published CVEs
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  scans:
+    uses: EKIN-AI/ci-workflows/.github/workflows/security-scans.yml@v1
+  ai-review:
+    if: github.event_name == 'pull_request'
+    uses: EKIN-AI/ci-workflows/.github/workflows/ai-review.yml@v1
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
