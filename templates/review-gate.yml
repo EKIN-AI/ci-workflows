@@ -1,0 +1,12 @@
+# Purpose: merge gate - the PR's head commit must carry a passing `claude-review`
+# status, set by the local /ready-for-pr step (scripts/ci/claude-review-status.sh).
+# Source of truth: https://github.com/EKIN-AI/ci-workflows
+name: review-gate
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  statuses: write
+jobs:
+  gate:
+    uses: EKIN-AI/ci-workflows/.github/workflows/review-gate.yml@v1

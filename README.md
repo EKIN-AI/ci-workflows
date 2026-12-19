@@ -4,11 +4,21 @@ Shared GitHub Actions workflows for every Ekin repo. No secrets live here.
 
 | Workflow | What it does |
 |----------|--------------|
-| `ai-review.yml` | A Claude code review and a Claude security review (`/security-review`), as inline comments plus a summary. Runs when a PR is opened ready or marked ready for review, or when the `ai-review` label is added (then removed, so it can be re-added). Skips drafts, docs-only PRs, bots and forks, and skips with a warning if the repo has no Claude key. |
+| `review-gate.yml` | Merge gate for the **local** Claude review. On each PR push it sets the head commit's `claude-review` status to pending unless `/ready-for-pr` already recorded a result for that exact SHA, and fails if that result was a failure. |
 | `security-scans.yml` | gitleaks (secrets in the PR's commits), Semgrep (SAST), Trivy (vulnerable dependencies; Helm, Dockerfile, k8s and Terraform misconfigurations). A HIGH or CRITICAL finding fails the job. |
 
 Dependabot alerts, security fixes and a generated `dependabot.yml` cover dependency audit between PRs.
 CodeQL is left out because code scanning on private repos needs GitHub Advanced Security, which the Free plan lacks.
+
+## The Claude review runs locally
+
+Claude reviews run in Claude Code on the developer's machine, not in CI, so no Claude token goes to GitHub.
+`/ready-for-pr` runs `/code-review` and `/security-review` on the branch diff, fixes or answers the findings, pushes,
+then runs `scripts/ci/claude-review-status.sh <success|failure> <summary.md>`. That posts the summary as a PR comment and
+sets the `claude-review` commit status on the reviewed SHA. Any later push is a new SHA without that status, so it needs a new review.
+
+**Enforcement:** make `claude-review` a required status check on `main`. GitHub Free can't do this for private repos
+(branch protection and rulesets need GitHub Pro/Team, or a public repo); until then the gate shows as pending or red on the PR but does not block the merge.
 
 ## Wire a repo
 
@@ -16,19 +26,7 @@ CodeQL is left out because code scanning on private repos needs GitHub Advanced 
 scripts/wire-repo.sh ~/projects/<repo>
 ```
 
-It writes `.github/workflows/security.yml` and `ai-review.yml` (from `templates/`), creates the `ai-review` label and `.github/dependabot.yml`, and turns on Dependabot alerts and security fixes. Review, commit and open a PR yourself.
-
-Then add one Claude secret to the repo (organization secrets don't reach private repos on the Free plan).
-
-## The Claude identity
-
-- **Auth (default):** `CLAUDE_CODE_OAUTH_TOKEN`, made with `claude setup-token`. Reviews use your Claude subscription's limits, so there is no extra bill, but they share the quota you code with. The token is a long-lived login for your subscription: keep it only in repo secrets, and revoke it from your Claude account settings if it leaks. `ANTHROPIC_API_KEY` from a spend-capped Console workspace still works if you ever want reviews billed separately.
-- **GitHub side:** the review runs as the workflow's own `GITHUB_TOKEN` (no GitHub App, no personal token), limited to `contents: read` and `pull-requests: write` on that one repo, for that one run. Claude may only read files, read the PR diff and post PR comments; editing, pushing, web access and other shell commands are blocked. Fork PRs never get the token.
-
-```bash
-claude setup-token                                              # once, prints the token
-gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<repo>     # paste it when asked
-```
+It writes `.github/workflows/security.yml` and `review-gate.yml`, `scripts/ci/claude-review-status.sh` and `.github/dependabot.yml`, and turns on Dependabot alerts and security fixes. Review, commit and open a PR yourself. Then add the review step to the repo's `/ready-for-pr` command (see the `project-monorepo-setup` skill).
 
 ## Versioning
 

@@ -1,0 +1,31 @@
+# Purpose: reusable merge gate for the local Claude review. On every PR push it
+# marks the head commit's `claude-review` status as pending unless the local
+# /ready-for-pr step already recorded a result for that exact SHA. Make
+# `claude-review` a required status check where branch protection is available.
+name: review-gate
+on:
+  workflow_call: {}
+
+permissions:
+  statuses: write
+
+jobs:
+  gate:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a local Claude review of the head commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          state="$(gh api "repos/$REPO/commits/$SHA/statuses" --jq '[.[] | select(.context=="claude-review")][0].state // ""')"
+          if [ -n "$state" ] && [ "$state" != pending ]; then
+            echo "claude-review already recorded for $SHA: $state"
+            [ "$state" = success ] || { echo "::error::Local Claude review reported open issues on $SHA."; exit 1; }
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending -f context=claude-review \
+            -f description="Run /ready-for-pr locally: no Claude review for ${SHA:0:7} yet" >/dev/null
+          echo "::warning::No local Claude review for $SHA. Run /ready-for-pr, which runs /code-review and /security-review and records the result."

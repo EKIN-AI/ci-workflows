@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Purpose: wire one local git checkout into the shared workflows - writes
-# .github/workflows/security.yml, ai-review.yml and .github/dependabot.yml (ecosystems
+# .github/workflows/security.yml, review-gate.yml, scripts/ci/claude-review-status.sh
+# and .github/dependabot.yml (ecosystems
 # detected from the files present), and turns on Dependabot alerts and
 # security fixes for its GitHub repo. Commits nothing; review and commit yourself.
 # Usage: scripts/wire-repo.sh <path-to-checkout>
@@ -11,8 +12,8 @@ cd "$repo"
 slug="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
 
 mkdir -p .github/workflows
-cp "$here/templates/security.yml" "$here/templates/ai-review.yml" .github/workflows/
-gh label create ai-review --repo "$slug" --color 5319e7 --description "Run the Claude review again" 2>/dev/null || true
+cp "$here/templates/security.yml" "$here/templates/review-gate.yml" .github/workflows/
+mkdir -p scripts/ci && cp "$here/templates/scripts/claude-review-status.sh" scripts/ci/
 
 # Prints one dependabot update block covering every folder that holds any of
 # the given marker files. Usage: add <ecosystem> <file>...
@@ -50,4 +51,4 @@ add() {
 
 gh api -X PUT "repos/$slug/vulnerability-alerts" >/dev/null && echo "Dependabot alerts on for $slug"
 gh api -X PUT "repos/$slug/automated-security-fixes" >/dev/null && echo "Dependabot security fixes on for $slug"
-echo "Wrote .github/workflows/{security,ai-review}.yml and .github/dependabot.yml in $repo"
+echo "Wrote .github/workflows/{security,review-gate}.yml, scripts/ci/claude-review-status.sh and .github/dependabot.yml in $repo"
