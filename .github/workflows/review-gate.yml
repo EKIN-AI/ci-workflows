@@ -1,7 +1,8 @@
 # Purpose: reusable merge gate for the local Claude review. On every PR push it
-# marks the head commit's `claude-review` status as pending unless the local
-# /ready-for-pr step already recorded a result for that exact SHA. Make
-# `claude-review` a required status check where branch protection is available.
+# fails (and marks the head commit's `claude-review` status pending) unless the
+# local /ready-for-pr step recorded a passing review for that exact SHA. The
+# local script re-runs this job after recording, so it turns green. Require
+# `claude-review` (or this job) where branch protection is available.
 name: review-gate
 on:
   workflow_call: {}
@@ -28,4 +29,5 @@ jobs:
           fi
           gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending -f context=claude-review \
             -f description="Run /ready-for-pr locally: no Claude review for ${SHA:0:7} yet" >/dev/null
-          echo "::warning::No local Claude review for $SHA. Run /ready-for-pr, which runs /code-review and /security-review and records the result."
+          echo "::error::No local Claude review for $SHA. Run /ready-for-pr, which runs /code-review and /security-review and records the result."
+          exit 1

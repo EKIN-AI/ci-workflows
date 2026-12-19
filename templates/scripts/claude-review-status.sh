@@ -25,4 +25,7 @@ desc="$( [ "$state" = success ] && echo "Local /code-review + /security-review p
 args=(-X POST "repos/$repo/statuses/$sha" -f state="$state" -f context=claude-review -f description="$desc")
 [ -n "$target" ] && args+=(-f target_url="$target")
 gh api "${args[@]}" >/dev/null
+# Re-run the CI gate for this commit so its earlier red result clears.
+run="$(gh run list --repo "$repo" --workflow review-gate.yml --commit "$sha" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
+[ -n "$run" ] && gh run rerun "$run" --repo "$repo" >/dev/null 2>&1 || true
 echo "claude-review=$state on $sha${pr:+ (PR #$pr)}"

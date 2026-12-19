@@ -4,7 +4,7 @@ Shared GitHub Actions workflows for every Ekin repo. No secrets live here.
 
 | Workflow | What it does |
 |----------|--------------|
-| `review-gate.yml` | Merge gate for the **local** Claude review. On each PR push it sets the head commit's `claude-review` status to pending unless `/ready-for-pr` already recorded a result for that exact SHA, and fails if that result was a failure. |
+| `review-gate.yml` | Merge gate for the **local** Claude review. On each PR push it fails, and sets the head commit's `claude-review` status to pending, unless `/ready-for-pr` recorded a passing review for that exact SHA. The local script re-runs it afterwards so it turns green. |
 | `security-scans.yml` | gitleaks (secrets in the PR's commits), Semgrep (SAST), Trivy (vulnerable dependencies; Helm, Dockerfile, k8s and Terraform misconfigurations). A HIGH or CRITICAL finding fails the job. |
 
 Dependabot alerts, security fixes and a generated `dependabot.yml` cover dependency audit between PRs.
@@ -18,7 +18,7 @@ then runs `scripts/ci/claude-review-status.sh <success|failure> <summary.md>`. T
 sets the `claude-review` commit status on the reviewed SHA. Any later push is a new SHA without that status, so it needs a new review.
 
 **Enforcement:** make `claude-review` a required status check on `main`. GitHub Free can't do this for private repos
-(branch protection and rulesets need GitHub Pro/Team, or a public repo); until then the gate shows as pending or red on the PR but does not block the merge.
+(branch protection and rulesets need GitHub Pro/Team, or a public repo); until then the gate shows red on the PR but does not block the merge.
 
 ## Wire a repo
 
