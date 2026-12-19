@@ -38,7 +38,13 @@ else
   gh issue edit "$num" --repo "$repo" --add-assignee @me >/dev/null || true
 fi
 
-# Re-run the CI gate for this commit so it picks up the new task.
-run="$(gh run list --repo "$repo" --workflow review-gate.yml --commit "$sha" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
-[ -n "$run" ] && gh run rerun "$run" --repo "$repo" >/dev/null 2>&1 || true
+# Re-run the CI gate for this commit so it picks up the new task. The gate may
+# still be queued from the push, so wait for it (up to ~2 minutes) first.
+for _ in $(seq 1 24); do
+  run="$(gh run list --repo "$repo" --workflow review-gate.yml --commit "$sha" --limit 1 --json databaseId,status \
+    -q '.[0] | select(.status == "completed") | .databaseId' 2>/dev/null || true)"
+  [ -n "$run" ] && { gh run rerun "$run" --repo "$repo" >/dev/null 2>&1 || true; break; }
+  sleep 5
+done
+[ -z "${run:-}" ] && echo "Gate run for $sha not finished yet; it will pick up the task on its next run (or re-run it)."
 echo "Review task $url ($result) for $sha${pr:+, PR #$pr}"
