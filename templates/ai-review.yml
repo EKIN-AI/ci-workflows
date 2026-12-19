@@ -1,0 +1,21 @@
+# Purpose: Claude code review and security review on PRs, from the shared workflow.
+# Runs when a PR is opened ready or marked ready for review; add the `ai-review`
+# label to run it again. Docs-only PRs are skipped.
+# Source of truth: https://github.com/EKIN-AI/ci-workflows
+name: ai-review
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, labeled]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE", ".github/pull_request_template.md"]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    uses: EKIN-AI/ci-workflows/.github/workflows/ai-review.yml@v1
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
