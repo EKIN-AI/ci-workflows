@@ -20,13 +20,14 @@ It writes `.github/workflows/security.yml` and `ai-review.yml` (from `templates/
 
 Then add one Claude secret to the repo (organization secrets don't reach private repos on the Free plan).
 
-## The restricted Claude identity
+## The Claude identity
 
-- **Anthropic side:** in the Anthropic Console, create a workspace just for CI (e.g. `ci-review`), set its monthly spend limit, and create an API key in that workspace. The key can only spend that workspace's budget and sees nothing else in your account. Prefer this over `CLAUDE_CODE_OAUTH_TOKEN`, which is your personal subscription login and shares your coding quota.
-- **GitHub side:** the review runs as the workflow's own `GITHUB_TOKEN` (no GitHub App, no personal token), limited to `contents: read` and `pull-requests: write` on that one repo, for that one run. Claude may only read files, read the PR diff and post PR comments; editing, pushing, web access and other shell commands are blocked. Fork PRs never get the key.
+- **Auth (default):** `CLAUDE_CODE_OAUTH_TOKEN`, made with `claude setup-token`. Reviews use your Claude subscription's limits, so there is no extra bill, but they share the quota you code with. The token is a long-lived login for your subscription: keep it only in repo secrets, and revoke it from your Claude account settings if it leaks. `ANTHROPIC_API_KEY` from a spend-capped Console workspace still works if you ever want reviews billed separately.
+- **GitHub side:** the review runs as the workflow's own `GITHUB_TOKEN` (no GitHub App, no personal token), limited to `contents: read` and `pull-requests: write` on that one repo, for that one run. Claude may only read files, read the PR diff and post PR comments; editing, pushing, web access and other shell commands are blocked. Fork PRs never get the token.
 
 ```bash
-gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>          # paste the workspace key when asked
+claude setup-token                                              # once, prints the token
+gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<repo>     # paste it when asked
 ```
 
 ## Versioning

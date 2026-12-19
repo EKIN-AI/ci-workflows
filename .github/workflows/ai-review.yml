@@ -1,8 +1,8 @@
 # Purpose: reusable PR review by Claude - a general code review and a security
 # review (the built-in /security-review command), both posted on the PR.
 # Called from each repo's .github/workflows/ai-review.yml (see templates/).
-# Needs one secret in the calling repo: ANTHROPIC_API_KEY (recommended: a key from a
-# dedicated Anthropic Console workspace with a monthly spend limit) or CLAUDE_CODE_OAUTH_TOKEN.
+# Needs one secret in the calling repo: CLAUDE_CODE_OAUTH_TOKEN (default, from
+# `claude setup-token`, uses the Claude subscription) or ANTHROPIC_API_KEY.
 # Cost control: runs only when a PR is opened ready, marked ready for review, or
 # labelled `ai-review` (the label is removed afterwards so it can be added again).
 # Restricted: GITHUB_TOKEN only (no app, no PAT), read-only contents, and Claude
