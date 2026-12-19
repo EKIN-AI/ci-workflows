@@ -13,6 +13,8 @@ slug="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
 
 mkdir -p .github/workflows
 cp "$here/templates/security.yml" "$here/templates/review-gate.yml" .github/workflows/
+def="$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name)"
+[ "$def" != main ] && sed -i "s/branches: \[main\]/branches: [$def]/" .github/workflows/security.yml
 mkdir -p scripts/ci && cp "$here/templates/scripts/claude-review-status.sh" scripts/ci/
 
 # Prints one dependabot update block covering every folder that holds any of
