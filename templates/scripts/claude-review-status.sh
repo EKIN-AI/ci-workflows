@@ -1,31 +1,43 @@
 #!/usr/bin/env bash
-# Purpose: record the local Claude review (/code-review + /security-review) on
-# the pushed head commit, so the PR's `claude-review` gate can pass. Posts the
-# summary as a PR comment and sets the `claude-review` commit status on that
-# exact SHA; any later push is a new SHA with no status, so it needs a new review.
-# Usage: scripts/ci/claude-review-status.sh <success|failure> <summary.md>
+# Purpose: record one local Claude review run (/code-review + /security-review)
+# as a GitHub Task issue for the pushed head commit. Each run is its own task,
+# labelled `claude-review`, naming the reviewed SHA, the PR and the findings;
+# a passing review closes it as completed, a failing one stays open. Older open
+# review tasks for the same branch are closed as superseded. The CI review gate
+# passes only when a completed task exists for the PR's current head SHA, so any
+# later push needs a new review.
+# Usage: scripts/ci/claude-review-status.sh <pass|fail> <summary.md>
 set -euo pipefail
-state="${1:?success or failure}"; summary="${2:?path to the review summary (markdown)}"
-case "$state" in success|failure) ;; *) echo "state must be success or failure" >&2; exit 2;; esac
+result="${1:?pass or fail}"; summary="${2:?path to the review summary (markdown)}"
+case "$result" in pass|fail) ;; *) echo "result must be pass or fail" >&2; exit 2;; esac
 [ -s "$summary" ] || { echo "summary file is empty" >&2; exit 2; }
 
-sha="$(git rev-parse HEAD)"
+sha="$(git rev-parse HEAD)"; branch="$(git branch --show-current)"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes: commit, review and push first" >&2; exit 1; }
-git fetch -q origin "$(git branch --show-current)"
-[ "$(git rev-parse FETCH_HEAD)" = "$sha" ] || { echo "HEAD $sha is not what the remote branch holds: push first" >&2; exit 1; }
+git fetch -q origin "$branch"
+[ "$(git rev-parse FETCH_HEAD)" = "$sha" ] || { echo "HEAD $sha is not what origin/$branch holds: push first" >&2; exit 1; }
 
 repo="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+gh label create claude-review --repo "$repo" --color 5319e7 --description "One local Claude review run" >/dev/null 2>&1 || true
 pr="$(gh pr view --json number -q .number 2>/dev/null || true)"
-target=""
-if [ -n "$pr" ]; then
-  body="$(printf '## Claude review (local): %s\n\nReviewed commit: `%s`\n\n%s\n' "$state" "$sha" "$(cat "$summary")")"
-  target="$(gh pr comment "$pr" --body "$body" 2>&1 | grep -Eo 'https://github.com/[^ ]+' | tail -1 || true)"
+
+# Supersede earlier open review tasks for this branch.
+gh issue list --repo "$repo" --label claude-review --state open --limit 100 --json number,body \
+  -q ".[] | select(.body | contains(\"Branch: \`$branch\`\")) | .number" |
+  while read -r n; do gh issue close "$n" --repo "$repo" --reason "not planned" --comment "Superseded by a newer review of \`$branch\`." >/dev/null; done
+
+body="$(printf 'Reviewed commit: `%s`\nBranch: `%s`\n%sResult: **%s**\n\n%s\n' \
+  "$sha" "$branch" "${pr:+PR: #$pr\n}" "$result" "$(cat "$summary")")"
+url="$(gh issue create --repo "$repo" --label claude-review \
+  --title "Claude review: $branch @ ${sha:0:7} ($result)" --body "$body")"
+num="${url##*/}"
+if [ "$result" = pass ]; then
+  gh issue close "$num" --repo "$repo" --reason completed >/dev/null
+else
+  gh issue edit "$num" --repo "$repo" --add-assignee @me >/dev/null || true
 fi
-desc="$( [ "$state" = success ] && echo "Local /code-review + /security-review passed for ${sha:0:7}" || echo "Local review found open issues on ${sha:0:7}")"
-args=(-X POST "repos/$repo/statuses/$sha" -f state="$state" -f context=claude-review -f description="$desc")
-[ -n "$target" ] && args+=(-f target_url="$target")
-gh api "${args[@]}" >/dev/null
-# Re-run the CI gate for this commit so its earlier red result clears.
+
+# Re-run the CI gate for this commit so it picks up the new task.
 run="$(gh run list --repo "$repo" --workflow review-gate.yml --commit "$sha" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
 [ -n "$run" ] && gh run rerun "$run" --repo "$repo" >/dev/null 2>&1 || true
-echo "claude-review=$state on $sha${pr:+ (PR #$pr)}"
+echo "Review task $url ($result) for $sha${pr:+, PR #$pr}"

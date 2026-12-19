@@ -1,13 +1,15 @@
-# Purpose: reusable merge gate for the local Claude review. On every PR push it
-# fails (and marks the head commit's `claude-review` status pending) unless the
-# local /ready-for-pr step recorded a passing review for that exact SHA. The
-# local script re-runs this job after recording, so it turns green. Require
-# `claude-review` (or this job) where branch protection is available.
+# Purpose: reusable merge gate for the local Claude review. Passes only when a
+# `claude-review` Task issue for the PR's exact head SHA is closed as completed
+# (created by scripts/ci/claude-review-status.sh from /ready-for-pr). Sets the
+# `claude-review` commit status to match. Any later push is a new SHA, so it
+# fails again until that commit is reviewed. Require this job or the
+# `claude-review` status where branch protection is available.
 name: review-gate
 on:
   workflow_call: {}
 
 permissions:
+  issues: read
   statuses: write
 
 jobs:
@@ -15,19 +17,22 @@ jobs:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
-      - name: Require a local Claude review of the head commit
+      - name: Require a completed Claude review task for the head commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          state="$(gh api "repos/$REPO/commits/$SHA/statuses" --jq '[.[] | select(.context=="claude-review")][0].state // ""')"
-          if [ -n "$state" ] && [ "$state" != pending ]; then
-            echo "claude-review already recorded for $SHA: $state"
-            [ "$state" = success ] || { echo "::error::Local Claude review reported open issues on $SHA."; exit 1; }
-            exit 0
+          task="$(gh api "repos/$REPO/issues?labels=claude-review&state=all&sort=created&direction=desc&per_page=100" \
+            --jq "[.[] | select(.pull_request == null) | select(.body // \"\" | contains(\"Reviewed commit: \`$SHA\`\"))][0] | if . == null then \"\" else \"\(.state) \(.state_reason) \(.html_url)\" end")"
+          read -r state reason url <<<"$task"
+          if [ "$state" = closed ] && [ "$reason" = completed ]; then
+            gh api -X POST "repos/$REPO/statuses/$SHA" -f state=success -f context=claude-review \
+              -f description="Claude review task completed for ${SHA:0:7}" -f target_url="$url" >/dev/null
+            echo "Claude review passed for $SHA: $url"; exit 0
           fi
-          gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending -f context=claude-review \
-            -f description="Run /ready-for-pr locally: no Claude review for ${SHA:0:7} yet" >/dev/null
-          echo "::error::No local Claude review for $SHA. Run /ready-for-pr, which runs /code-review and /security-review and records the result."
+          if [ -n "$url" ]; then msg="Claude review task for ${SHA:0:7} is not completed"; else msg="No Claude review task for ${SHA:0:7}: run /ready-for-pr"; fi
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f state=failure -f context=claude-review \
+            -f description="$msg" ${url:+-f target_url="$url"} >/dev/null
+          echo "::error::$msg. /ready-for-pr runs /code-review and /security-review locally and records the task."
           exit 1
