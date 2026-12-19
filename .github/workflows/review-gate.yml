@@ -1,5 +1,5 @@
 # Purpose: reusable merge gate for the local Claude review. Passes only when a
-# `claude-review` Task issue for the PR's exact head SHA is closed as completed
+# `claude-review` Task issue, opened by someone with write access, for the PR's exact head SHA is closed as completed
 # (created by scripts/ci/claude-review-status.sh from /ready-for-pr). Sets the
 # `claude-review` commit status to match. Any later push is a new SHA, so it
 # fails again until that commit is reviewed. Require this job or the
@@ -24,7 +24,7 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           task="$(gh api "repos/$REPO/issues?labels=claude-review&state=all&sort=created&direction=desc&per_page=100" \
-            --jq "[.[] | select(.pull_request == null) | select(.body // \"\" | contains(\"Reviewed commit: \`$SHA\`\"))][0] | if . == null then \"\" else \"\(.state) \(.state_reason) \(.html_url)\" end")"
+            --jq "[.[] | select(.pull_request == null) | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | select(.body // \"\" | contains(\"Reviewed commit: \`$SHA\`\"))][0] | if . == null then \"\" else \"\(.state) \(.state_reason) \(.html_url)\" end")"
           read -r state reason url <<<"$task"
           if [ "$state" = closed ] && [ "$reason" = completed ]; then
             gh api -X POST "repos/$REPO/statuses/$SHA" -f state=success -f context=claude-review \

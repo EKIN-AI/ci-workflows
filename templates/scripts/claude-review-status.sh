@@ -26,8 +26,9 @@ gh issue list --repo "$repo" --label claude-review --state open --limit 100 --js
   -q ".[] | select(.body | contains(\"Branch: \`$branch\`\")) | .number" |
   while read -r n; do gh issue close "$n" --repo "$repo" --reason "not planned" --comment "Superseded by a newer review of \`$branch\`." >/dev/null; done
 
+pr_line=""; [ -n "$pr" ] && pr_line="PR: #$pr"$'\n'
 body="$(printf 'Reviewed commit: `%s`\nBranch: `%s`\n%sResult: **%s**\n\n%s\n' \
-  "$sha" "$branch" "${pr:+PR: #$pr\n}" "$result" "$(cat "$summary")")"
+  "$sha" "$branch" "$pr_line" "$result" "$(cat "$summary")")"
 url="$(gh issue create --repo "$repo" --label claude-review \
   --title "Claude review: $branch @ ${sha:0:7} ($result)" --body "$body")"
 num="${url##*/}"
