@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Purpose: wire one local git checkout into the shared workflows - writes
-# .github/workflows/security.yml, review-gate.yml, scripts/ci/claude-review-status.sh
+# .github/workflows/security.yml, review-gate.yml, a11y.yml (repos with Storybook),
+# scripts/ci/claude-review-status.sh
 # and .github/dependabot.yml (ecosystems
 # detected from the files present), and turns on Dependabot alerts and
 # security fixes for its GitHub repo. Commits nothing; review and commit yourself.
@@ -16,6 +17,15 @@ cp "$here/templates/security.yml" "$here/templates/review-gate.yml" .github/work
 def="$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name)"
 [ "$def" != main ] && sed -i "s/branches: \[main\]/branches: [$def]/" .github/workflows/security.yml
 mkdir -p scripts/ci && cp "$here/templates/scripts/claude-review-status.sh" scripts/ci/
+
+# Accessibility scan: only for repos with a UI (a Storybook config). The build
+# command and output folders come from A11Y_BUILD / A11Y_DIRS or the defaults.
+if [ -n "$(git ls-files -- '.storybook/*' '**/.storybook/*' | head -1)" ]; then
+  sed -e "s|STORYBOOK_BUILD_COMMAND|\"${A11Y_BUILD:-pnpm build-storybook}\"|" \
+      -e "s|STORYBOOK_DIRS|\"${A11Y_DIRS:-storybook-static}\"|" "$here/templates/a11y.yml" > .github/workflows/a11y.yml
+  [ "$def" != main ] && sed -i "s/branches: \[main\]/branches: [$def]/" .github/workflows/a11y.yml
+  echo "Wrote .github/workflows/a11y.yml (check its Storybook build command and folders)"
+fi
 
 # Prints one dependabot update block covering every folder that holds any of
 # the given marker files. Usage: add <ecosystem> <file>...

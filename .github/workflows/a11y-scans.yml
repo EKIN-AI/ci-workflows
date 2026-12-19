@@ -1,0 +1,125 @@
+# Purpose: reusable accessibility scan - builds the caller's Storybook, then runs
+# axe-core (WCAG 2.0/2.1/2.2 A and AA rules) on every story in light AND dark
+# colour schemes. Any violation at or above `fail_impact` fails the job; the
+# full report goes to the job summary and an artifact.
+# Callers keep app-level checks (Playwright + @axe-core/playwright on real
+# pages) in their own e2e tests; this job is the per-component gate.
+name: a11y-scans
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: Directory that holds package.json
+        type: string
+        default: .
+      node_version:
+        description: Node.js version for the build
+        type: string
+        default: "24"
+      install_command:
+        description: Command that installs dependencies
+        type: string
+        default: pnpm install --frozen-lockfile
+      storybook_build_command:
+        description: Command that builds static Storybook(s); leave empty to skip the job
+        type: string
+        default: ""
+      storybook_dirs:
+        description: Space-separated static Storybook output folders (each must contain index.json)
+        type: string
+        default: storybook-static
+      fail_impact:
+        description: Lowest axe impact that fails the build (minor, moderate, serious, critical)
+        type: string
+        default: minor
+      color_schemes:
+        description: Colour schemes to scan (space separated)
+        type: string
+        default: light dark
+
+permissions:
+  contents: read
+
+jobs:
+  storybook-axe:
+    if: inputs.storybook_build_command != ''
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    env:
+      PLAYWRIGHT_VERSION: 1.66.1
+      AXE_PLAYWRIGHT_VERSION: 4.14.1
+      HTTP_SERVER_VERSION: 14.1.1
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        continue-on-error: true   # repos without packageManager pnpm still work
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node_version }}
+      - name: Install
+        run: ${{ inputs.install_command }}
+      - name: Build Storybook
+        run: ${{ inputs.storybook_build_command }}
+      - name: Install scanner (outside the project, pinned)
+        run: |
+          mkdir -p "$RUNNER_TEMP/a11y" && cd "$RUNNER_TEMP/a11y"
+          npm init -y >/dev/null
+          npm i --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}" "@axe-core/playwright@${AXE_PLAYWRIGHT_VERSION}" "http-server@${HTTP_SERVER_VERSION}"
+          npx playwright install --with-deps chromium
+      - name: Scan every story
+        env:
+          DIRS: ${{ inputs.storybook_dirs }}
+          FAIL_IMPACT: ${{ inputs.fail_impact }}
+          SCHEMES: ${{ inputs.color_schemes }}
+        run: |
+          cat > "$RUNNER_TEMP/a11y/scan.mjs" <<'EOF'
+          // Opens each story's iframe in Chromium per colour scheme and runs axe with WCAG A/AA tags.
+          import { chromium } from 'playwright';
+          import { AxeBuilder } from '@axe-core/playwright';
+          import { readFileSync, appendFileSync, writeFileSync } from 'node:fs';
+          const [base, dir] = process.argv.slice(2);
+          const order = ['minor', 'moderate', 'serious', 'critical'];
+          const failAt = order.indexOf(process.env.FAIL_IMPACT || 'minor');
+          const schemes = (process.env.SCHEMES || 'light dark').split(/\s+/).filter(Boolean);
+          const index = JSON.parse(readFileSync(`${dir}/index.json`, 'utf8'));
+          const stories = Object.values(index.entries).filter((e) => e.type === 'story' && !(e.tags || []).includes('skip-a11y'));
+          const browser = await chromium.launch();
+          const report = []; let failing = 0;
+          for (const scheme of schemes) {
+            const page = await browser.newPage({ colorScheme: scheme });
+            for (const s of stories) {
+              await page.goto(`${base}/iframe.html?id=${s.id}&viewMode=story&globals=theme:${scheme}`, { waitUntil: 'networkidle' });
+              const res = await new AxeBuilder({ page }).include('#storybook-root')
+                .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+              for (const v of res.violations) {
+                const bad = order.indexOf(v.impact || 'minor') >= failAt;
+                if (bad) failing++;
+                report.push({ story: s.id, scheme, rule: v.id, impact: v.impact, nodes: v.nodes.length, help: v.helpUrl, failing: bad });
+              }
+            }
+            await page.close();
+          }
+          await browser.close();
+          writeFileSync(`a11y-${dir.replace(/\W+/g, '_')}.json`, JSON.stringify(report, null, 2));
+          const rows = report.map((r) => `| ${r.failing ? 'FAIL' : 'warn'} | ${r.story} | ${r.scheme} | [${r.rule}](${r.help}) | ${r.impact} | ${r.nodes} |`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Accessibility: ${dir}\n${stories.length} stories x ${schemes.length} schemes, ${failing} failing\n\n` +
+            (rows.length ? `| | Story | Scheme | Rule | Impact | Nodes |\n|---|---|---|---|---|---|\n${rows.join('\n')}\n` : 'No violations.\n'));
+          if (failing) { console.error(`${failing} accessibility violation(s) at or above ${process.env.FAIL_IMPACT}`); process.exit(1); }
+          EOF
+          status=0; port=6100
+          for d in $DIRS; do
+            [ -f "$d/index.json" ] || { echo "::error::$d/index.json not found - did the Storybook build run?"; exit 1; }
+            "$RUNNER_TEMP/a11y/node_modules/.bin/http-server" "$d" -p $port -s &
+            pid=$!; sleep 2
+            node "$RUNNER_TEMP/a11y/scan.mjs" "http://127.0.0.1:$port" "$d" || status=1
+            kill $pid; port=$((port+1))
+          done
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a11y-report
+          path: ${{ inputs.working_directory }}/a11y-*.json
+          if-no-files-found: ignore

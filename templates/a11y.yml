@@ -1,0 +1,22 @@
+# Purpose: wires this repo into the shared accessibility scan (axe on every
+# Storybook story, light and dark, WCAG 2.2 AA). Source of truth:
+# https://github.com/EKIN-AI/ci-workflows
+# Set storybook_build_command to the command that builds static Storybook and
+# storybook_dirs to its output folder(s).
+name: a11y
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: a11y-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  scans:
+    uses: EKIN-AI/ci-workflows/.github/workflows/a11y-scans.yml@v1
+    with:
+      storybook_build_command: STORYBOOK_BUILD_COMMAND
+      storybook_dirs: STORYBOOK_DIRS
