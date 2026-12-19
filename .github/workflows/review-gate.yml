@@ -1,5 +1,5 @@
 # Purpose: reusable merge gate for the local Claude review. Passes only when a
-# `claude-review` Task issue, opened by someone with write access, for the PR's exact head SHA is closed as completed
+# `claude-review` Task issue (only collaborators can apply that label) for the PR's exact head SHA is closed as completed
 # (created by scripts/ci/claude-review-status.sh from /ready-for-pr). Sets the
 # `claude-review` commit status to match. Any later push is a new SHA, so it
 # fails again until that commit is reviewed. Require this job or the
@@ -23,9 +23,11 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          # Trust comes from the label: only people with triage or write access can
+          # label issues, so an outsider can't forge a review task (author_association
+          # is unreliable here: private org membership reads as CONTRIBUTOR).
           task="$(gh api "repos/$REPO/issues?labels=claude-review&state=all&sort=created&direction=desc&per_page=100" |
             jq -r --arg sha "$SHA" '[.[] | select(.pull_request == null)
-                | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))
                 | select((.body // "") | contains("Reviewed commit: `" + $sha + "`"))][0]
               | if . == null then "" else "\(.state) \(.state_reason) \(.html_url)" end')"
           read -r state reason url <<<"$task"
