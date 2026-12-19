@@ -52,10 +52,11 @@ jobs:
       - name: SAST
         env:
           CONFIGS: ${{ inputs.semgrep_config }}
+        # POSIX sh: the semgrep image has no bash.
         run: |
-          args=(scan --metrics off --error --severity ERROR --sarif-output semgrep.sarif --text)
-          for c in $CONFIGS; do args+=(--config "$c"); done
-          semgrep "${args[@]}"
+          set -- scan --metrics off --error --severity ERROR --sarif-output semgrep.sarif --text
+          for c in $CONFIGS; do set -- "$@" --config "$c"; done
+          semgrep "$@"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: semgrep, path: semgrep.sarif, if-no-files-found: ignore }
